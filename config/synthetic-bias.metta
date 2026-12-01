@@ -2,7 +2,6 @@
 ;; config/synthetic-bias.metta
 ;; =============================================================================
 ;; Declarative language bias for the synthetic gene benchmark dataset
-;; (Section 8 of project specification).
 ;;
 ;; Defines:
 ;;   1. Target / key predicate mode (modeh)
