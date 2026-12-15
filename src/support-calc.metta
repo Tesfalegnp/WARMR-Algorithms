@@ -40,6 +40,21 @@
 ;; =============================================================================
 
 ;; -----------------------------------------------------------------------------
+;; STAGE 303–304, 307–309: Optional Run-Scoped Support Cache Gate (SUPPORT_CACHE)
+;; -----------------------------------------------------------------------------
+(exec (warmr 303 init_default_cache_scope)
+  (, (SUPPORT_CACHE $flag))
+  (O (+ (warmr_active_cache_scope default))
+     (+ (warmr_hit_stats_pend))
+     (+ (warmr_miss_stats_pend))))
+
+(exec (warmr 304 override_cache_scope)
+  (, (CACHE_RUN_ID $id)
+     (warmr_active_cache_scope default))
+  (O (- (warmr_active_cache_scope default))
+     (+ (warmr_active_cache_scope $id))))
+
+;; -----------------------------------------------------------------------------
 ;; STAGE 305: Count Total Positive Keys in the Domain
 ;; -----------------------------------------------------------------------------
 ;; Counts the total number of individuals in the key domain (positive_example $k).
@@ -59,6 +74,36 @@
   (, (key_domain_pending_count))
   (O (+ (total_positive_keys 0))
      (- (key_domain_pending_count))))
+
+;; Cache invalidation & HIT/MISS gating (only active when SUPPORT_CACHE TRUE)
+(exec (warmr 307 invalidate_support_cache)
+  (, (SUPPORT_CACHE_INVALIDATE $scope)
+     (support_cache $scope $mode $kv $canon $cnt))
+  (O (- (support_cache $scope $mode $kv $canon $cnt))))
+
+(exec (warmr 308 clear_invalidate_flag)
+  (, (SUPPORT_CACHE_INVALIDATE $scope))
+  (O (- (SUPPORT_CACHE_INVALIDATE $scope))))
+
+(exec (warmr 308 check_support_cache_hit)
+  (, (SUPPORT_CACHE TRUE)
+     (warmr_active_cache_scope $scope)
+     (candidate $qid $len $canon $types $parent)
+     (candidate_pending_eval $qid)
+     (support_cache $scope key_projected (var 0) $canon $cnt))
+  (O (- (candidate_pending_eval $qid))
+     (- (candidate $qid $len $canon $types $parent))
+     (+ (candidate_cached_hold $qid $len $canon $types $parent))
+     (+ (candidate_support $qid $cnt))
+     (+ (support_cache_hit_ev $scope $qid))))
+
+(exec (warmr 309 record_support_cache_miss)
+  (, (SUPPORT_CACHE TRUE)
+     (warmr_active_cache_scope $scope)
+     (candidate $qid $len $canon $types $parent)
+     (candidate_pending_eval $qid))
+  (O (+ (warmr_cache_store_pending $scope $qid $canon))
+     (+ (support_cache_miss_ev $scope $qid))))
 
 ;; -----------------------------------------------------------------------------
 ;; STAGE 310–311: Milestone 1 PoC(Proof of Concept) Backward Compatibility
@@ -387,6 +432,12 @@
   (O (count (candidate_support $qid $count) $count $key)
      (- (candidate_pending_eval $qid))))
 
+;; Restore cached candidate records after witness emission (310..319)
+(exec (warmr 325 restore_cached_candidates)
+  (, (candidate_cached_hold $qid $len $canon $types $parent))
+  (O (+ (candidate $qid $len $canon $types $parent))
+     (- (candidate_cached_hold $qid $len $canon $types $parent))))
+
 ;; -----------------------------------------------------------------------------
 ;; STAGE 330: Zero-Support Candidate Fallback
 ;; -----------------------------------------------------------------------------
@@ -396,6 +447,40 @@
   (, (candidate_pending_eval $qid))
   (O (+ (candidate_support $qid 0))
      (- (candidate_pending_eval $qid))))
+
+;; Populate support_cache on miss (after 320/330 finalize candidate_support)
+(exec (warmr 332 store_support_cache)
+  (, (warmr_cache_store_pending $scope $qid $canon)
+     (candidate_support $qid $cnt))
+  (O (+ (support_cache $scope key_projected (var 0) $canon $cnt))
+     (- (warmr_cache_store_pending $scope $qid $canon))))
+
+;; Aggregate hit/miss statistics when SUPPORT_CACHE is configured
+(exec (warmr 333 count_support_cache_hits)
+  (, (warmr_hit_stats_pend)
+     (warmr_active_cache_scope $scope)
+     (support_cache_hit_ev $scope $qid))
+  (O (count (support_cache_hits $scope $nh) $nh $qid)
+     (- (warmr_hit_stats_pend))))
+
+(exec (warmr 333 count_support_cache_misses)
+  (, (warmr_miss_stats_pend)
+     (warmr_active_cache_scope $scope)
+     (support_cache_miss_ev $scope $qid))
+  (O (count (support_cache_misses $scope $nm) $nm $qid)
+     (- (warmr_miss_stats_pend))))
+
+(exec (warmr 334 zero_support_cache_hits)
+  (, (warmr_hit_stats_pend)
+     (warmr_active_cache_scope $scope))
+  (O (+ (support_cache_hits $scope 0))
+     (- (warmr_hit_stats_pend))))
+
+(exec (warmr 334 zero_support_cache_misses)
+  (, (warmr_miss_stats_pend)
+     (warmr_active_cache_scope $scope))
+  (O (+ (support_cache_misses $scope 0))
+     (- (warmr_miss_stats_pend))))
 
 ;; -----------------------------------------------------------------------------
 ;; STAGE 335: Relative Support Recording
@@ -418,3 +503,15 @@
   (, (candidate_support $qid $count)
      (key_witness $qid $key))
   (O (- (key_witness $qid $key))))
+
+(exec (warmr 341 cleanup_cache_events)
+  (, (support_cache_hit_ev $scope $qid))
+  (O (- (support_cache_hit_ev $scope $qid))))
+
+(exec (warmr 342 cleanup_cache_miss_events)
+  (, (support_cache_miss_ev $scope $qid))
+  (O (- (support_cache_miss_ev $scope $qid))))
+
+(exec (warmr 343 cleanup_cache_scope)
+  (, (warmr_active_cache_scope $scope))
+  (O (- (warmr_active_cache_scope $scope))))

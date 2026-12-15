@@ -20,6 +20,119 @@
 ;; =============================================================================
 
 ;; -----------------------------------------------------------------------------
+;; 0. Run-Scoped Support Cache Setup, Gating, Store, & Counters (M4)
+;; -----------------------------------------------------------------------------
+;; Priorities: c003..c007, c102..c107, c127..c129, c950..c958
+(exec (warmr_conj c003 conj_cache_init_scope)
+  (, (SUPPORT_CACHE $flag))
+  (O (+ (conj_active_cache_scope default))
+     (+ (conj_hit_stats_pend))
+     (+ (conj_miss_stats_pend))))
+
+(exec (warmr_conj c004 conj_cache_override_scope)
+  (, (CACHE_RUN_ID $id)
+     (conj_active_cache_scope default))
+  (O (- (conj_active_cache_scope default))
+     (+ (conj_active_cache_scope $id))))
+
+(exec (warmr_conj c006 conj_cache_invalidate)
+  (, (SUPPORT_CACHE_INVALIDATE $scope)
+     (support_cache $scope $mode $kv $canon $cnt))
+  (O (- (support_cache $scope $mode $kv $canon $cnt))))
+
+(exec (warmr_conj c007 conj_cache_clear_invalidate)
+  (, (SUPPORT_CACHE_INVALIDATE $scope))
+  (O (- (SUPPORT_CACHE_INVALIDATE $scope))))
+
+(DEF conj_cache_hit_fn
+  (, (SUPPORT_CACHE TRUE)
+     (conj_active_cache_scope $scope)
+     (CONJ_SUPPORT_MODE $mode)
+     (conj_eval_req $size $conjunct $key_var)
+     (support_cache $scope $mode $key_var $conjunct $cnt))
+  (O (- (conj_eval_req $size $conjunct $key_var))
+     (+ (conj_support_result $size $conjunct $key_var $cnt))
+     (+ (conj_cache_hit_ev $scope (conj $size $conjunct $key_var)))))
+
+(DEF conj_cache_miss_fn
+  (, (SUPPORT_CACHE TRUE)
+     (conj_active_cache_scope $scope)
+     (CONJ_SUPPORT_MODE $mode)
+     (conj_eval_req $size $conjunct $key_var))
+  (O (+ (conj_cache_pending_store $scope $mode $size $conjunct $key_var))
+     (+ (conj_cache_miss_ev $scope (conj $size $conjunct $key_var)))))
+
+(DEF conj_cache_store_fn
+  (, (conj_cache_pending_store $scope $mode $size $conjunct $key_var)
+     (conj_support_result $size $conjunct $key_var $cnt))
+  (O (+ (support_cache $scope $mode $key_var $conjunct $cnt))
+     (- (conj_cache_pending_store $scope $mode $size $conjunct $key_var))))
+
+;; Standalone id-tagged cacheable requests: (conj_cached_eval_req $req_id $size $conjunct $key_var)
+(exec (warmr_conj c102 conj_cached_req_hit)
+  (, (SUPPORT_CACHE TRUE)
+     (conj_active_cache_scope $scope)
+     (CONJ_SUPPORT_MODE $mode)
+     (conj_cached_eval_req $req_id $size $conjunct $key_var)
+     (support_cache $scope $mode $key_var $conjunct $cnt))
+  (O (- (conj_cached_eval_req $req_id $size $conjunct $key_var))
+     (+ (conj_cached_result $req_id $cnt))
+     (+ (conj_cache_hit_ev $scope $req_id))))
+
+(exec (warmr_conj c103 conj_cached_req_miss_cached)
+  (, (SUPPORT_CACHE TRUE)
+     (conj_active_cache_scope $scope)
+     (CONJ_SUPPORT_MODE $mode)
+     (conj_cached_eval_req $req_id $size $conjunct $key_var)
+     (DEF conj_eval_complete_fn $ecp $ect)
+     (DEF conj_eval_key_fn $ekp $ekt)
+     (DEF conj_eval_key_count_fn $ekcp $ekct)
+     (DEF conj_eval_key_zero_fn $ekzp $ekzt)
+     (DEF conj_eval_key_clean_fn $ekclp $ekclt)
+     (DEF conj_eval_key_clean_req_fn $ekcrp $ekcrt))
+  (O (- (conj_cached_eval_req $req_id $size $conjunct $key_var))
+     (+ (conj_eval_req $size $conjunct $key_var))
+     (+ (conj_cached_wait $req_id $size $conjunct $key_var))
+     (+ (conj_cache_pending_store $scope $mode $size $conjunct $key_var))
+     (+ (conj_cache_miss_ev $scope $req_id))
+     (+ (exec (warmr_conj c110 conj_eval_c) $ecp $ect))
+     (+ (exec (warmr_conj c110 conj_eval_k) $ekp $ekt))
+     (+ (exec (warmr_conj c125 conj_eval_k_count) $ekcp $ekct))
+     (+ (exec (warmr_conj c126 conj_eval_k_zero) $ekzp $ekzt))
+     (+ (exec (warmr_conj c128 conj_eval_k_clean) $ekclp $ekclt))
+     (+ (exec (warmr_conj c129 conj_eval_k_clean_req) $ekcrp $ekcrt))))
+
+(exec (warmr_conj c104 conj_cached_req_miss_uncached)
+  (, (conj_cached_eval_req $req_id $size $conjunct $key_var)
+     (DEF conj_eval_complete_fn $ecp $ect)
+     (DEF conj_eval_key_fn $ekp $ekt)
+     (DEF conj_eval_key_count_fn $ekcp $ekct)
+     (DEF conj_eval_key_zero_fn $ekzp $ekzt)
+     (DEF conj_eval_key_clean_fn $ekclp $ekclt)
+     (DEF conj_eval_key_clean_req_fn $ekcrp $ekcrt))
+  (O (- (conj_cached_eval_req $req_id $size $conjunct $key_var))
+     (+ (conj_eval_req $size $conjunct $key_var))
+     (+ (conj_cached_wait $req_id $size $conjunct $key_var))
+     (+ (exec (warmr_conj c110 conj_eval_c) $ecp $ect))
+     (+ (exec (warmr_conj c110 conj_eval_k) $ekp $ekt))
+     (+ (exec (warmr_conj c125 conj_eval_k_count) $ekcp $ekct))
+     (+ (exec (warmr_conj c126 conj_eval_k_zero) $ekzp $ekzt))
+     (+ (exec (warmr_conj c128 conj_eval_k_clean) $ekclp $ekclt))
+     (+ (exec (warmr_conj c129 conj_eval_k_clean_req) $ekcrp $ekcrt))))
+
+(exec (warmr_conj c127 conj_standalone_cache_store)
+  (, (conj_cache_pending_store $scope $mode $size $conjunct $key_var)
+     (conj_support_result $size $conjunct $key_var $cnt))
+  (O (+ (support_cache $scope $mode $key_var $conjunct $cnt))
+     (- (conj_cache_pending_store $scope $mode $size $conjunct $key_var))))
+
+(exec (warmr_conj c128 conj_resolve_cached_wait)
+  (, (conj_cached_wait $req_id $size $conjunct $key_var)
+     (conj_support_result $size $conjunct $key_var $cnt))
+  (O (+ (conj_cached_result $req_id $cnt))
+     (- (conj_cached_wait $req_id $size $conjunct $key_var))))
+
+;; -----------------------------------------------------------------------------
 ;; 1. Optional 3-Clause Abstract Variable-Only Redundancy Check (MM2 parity)
 ;; -----------------------------------------------------------------------------
 ;; Rejects 3-clause candidates where ($p (var x) (var y)) is covered by both
@@ -225,3 +338,44 @@
 (DEF conj_eval_key_clean_req_fn
   (, (conj_key_clean_req $safe_tag $kv_safe))
   (O (- (conj_key_clean_req $safe_tag $kv_safe))))
+
+;; -----------------------------------------------------------------------------
+;; 3. Run-End Support Cache Statistics Summary & Cleanup (c950..c958)
+;; -----------------------------------------------------------------------------
+(exec (warmr_conj c950 conj_stats_hits)
+  (, (conj_hit_stats_pend)
+     (conj_active_cache_scope $scope)
+     (conj_cache_hit_ev $scope $ev))
+  (O (count (support_cache_hits $scope $nh) $nh $ev)
+     (- (conj_hit_stats_pend))))
+
+(exec (warmr_conj c950 conj_stats_misses)
+  (, (conj_miss_stats_pend)
+     (conj_active_cache_scope $scope)
+     (conj_cache_miss_ev $scope $ev))
+  (O (count (support_cache_misses $scope $nm) $nm $ev)
+     (- (conj_miss_stats_pend))))
+
+(exec (warmr_conj c952 conj_stats_zero_hits)
+  (, (conj_hit_stats_pend)
+     (conj_active_cache_scope $scope))
+  (O (+ (support_cache_hits $scope 0))
+     (- (conj_hit_stats_pend))))
+
+(exec (warmr_conj c952 conj_stats_zero_misses)
+  (, (conj_miss_stats_pend)
+     (conj_active_cache_scope $scope))
+  (O (+ (support_cache_misses $scope 0))
+     (- (conj_miss_stats_pend))))
+
+(exec (warmr_conj c958 conj_stats_clean_hits)
+  (, (conj_cache_hit_ev $scope $ev))
+  (O (- (conj_cache_hit_ev $scope $ev))))
+
+(exec (warmr_conj c958 conj_stats_clean_misses)
+  (, (conj_cache_miss_ev $scope $ev))
+  (O (- (conj_cache_miss_ev $scope $ev))))
+
+(exec (warmr_conj c958 conj_stats_clean_scope)
+  (, (conj_active_cache_scope $scope))
+  (O (- (conj_active_cache_scope $scope))))
