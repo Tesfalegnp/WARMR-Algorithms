@@ -34,6 +34,7 @@
 (valid_mode_symbol + input)
 (valid_mode_symbol - output)
 (valid_mode_symbol # constant)
+(valid_mode_symbol ± input_or_output)
 
 ;; -----------------------------------------------------------------------------
 ;; STAGE 110: Key / Head Mode (modeh) Validation & Arity
