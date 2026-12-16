@@ -94,6 +94,19 @@ BIAS=""
 MIN_SUPPORT=""
 MAX_LENGTH=""
 DATASET_ID=""
+CONJ_EXPAND=""
+SUPPORT_MODE=""
+KEY_PRED="positive_example"
+SUPPORT_CACHE=""
+CACHE_RUN_ID=""
+SURP_MODE="none"
+DB_SIZE=""
+SURP_DENOM=""
+NORM_FLAG=""
+RANK_BY=""
+JSON_OUT=""
+CSV_OUT=""
+EXTENDED_MODE="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -119,6 +132,73 @@ while [[ $# -gt 0 ]]; do
       ;;
     --dataset-id)
       DATASET_ID="$2"
+      shift 2
+      ;;
+    --conj-expand)
+      CONJ_EXPAND="TRUE"
+      EXTENDED_MODE="true"
+      shift
+      ;;
+    --support-mode)
+      SUPPORT_MODE="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --key-pred)
+      KEY_PRED="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --cache)
+      SUPPORT_CACHE="TRUE"
+      EXTENDED_MODE="true"
+      shift
+      ;;
+    --no-cache)
+      SUPPORT_CACHE="FALSE"
+      EXTENDED_MODE="true"
+      shift
+      ;;
+    --cache-run-id)
+      CACHE_RUN_ID="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --surp-mode)
+      SURP_MODE="$2"
+      if [[ "$SURP_MODE" != "none" ]]; then
+        EXTENDED_MODE="true"
+      fi
+      shift 2
+      ;;
+    --db-size)
+      DB_SIZE="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --denom)
+      SURP_DENOM="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --norm)
+      NORM_FLAG="TRUE"
+      EXTENDED_MODE="true"
+      shift
+      ;;
+    --rank-by)
+      RANK_BY="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --json)
+      JSON_OUT="$2"
+      EXTENDED_MODE="true"
+      shift 2
+      ;;
+    --csv)
+      CSV_OUT="$2"
+      EXTENDED_MODE="true"
       shift 2
       ;;
     *)
@@ -181,6 +261,69 @@ cat << EOF > "$TMP_CONFIG"
 (configured_limits (min_support $MIN_SUPPORT) (max_length $MAX_LENGTH))
 EOF
 
+EXTRA_AUX_PATHS=()
+if [[ "$EXTENDED_MODE" == "true" ]]; then
+  if [[ -n "$SUPPORT_CACHE" ]]; then
+    echo "(SUPPORT_CACHE $SUPPORT_CACHE)" >> "$TMP_CONFIG"
+  fi
+  if [[ -n "$CACHE_RUN_ID" ]]; then
+    echo "(CACHE_RUN_ID $CACHE_RUN_ID)" >> "$TMP_CONFIG"
+  fi
+  if [[ "$CONJ_EXPAND" == "TRUE" ]]; then
+    EFF_SUPP_MODE="${SUPPORT_MODE:-key_projected}"
+    echo "(CONJ_USE_BIAS TRUE)" >> "$TMP_CONFIG"
+    echo "(CONJ_SUPPORT_MODE $EFF_SUPP_MODE)" >> "$TMP_CONFIG"
+    echo "(CONJ_KEY_PRED $KEY_PRED)" >> "$TMP_CONFIG"
+    EXTRA_AUX_PATHS+=(
+      --aux-path "$WORKSPACE_ROOT/src/conjunction/connectedness.metta"
+      --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-support.metta"
+      --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-expansion.metta"
+    )
+  fi
+  if [[ "$SURP_MODE" != "none" && -n "$SURP_MODE" ]]; then
+    if [[ -z "$DB_SIZE" ]]; then
+      DB_SIZE="$(grep -cE '^[[:space:]]*\(' "$DATASET" || true)"
+    fi
+    EFF_DENOM="${SURP_DENOM:-$DB_SIZE}"
+    echo "(INPUT DB-SIZE $DB_SIZE)" >> "$TMP_CONFIG"
+    echo "(SURP_DENOM $EFF_DENOM)" >> "$TMP_CONFIG"
+    echo "(SURP_METHOD $SURP_MODE)" >> "$TMP_CONFIG"
+    if [[ "$NORM_FLAG" == "TRUE" ]]; then
+      echo "(INPUT NORMALIZATION TRUE)" >> "$TMP_CONFIG"
+    fi
+    if [[ "$CONJ_EXPAND" == "TRUE" ]]; then
+      echo "(CONJ_SURP_AUTO TRUE)" >> "$TMP_CONFIG"
+    else
+      echo "(WARMR_SURP_BRIDGE TRUE)" >> "$TMP_CONFIG"
+    fi
+    EXTRA_AUX_PATHS+=(
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/partitions.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/block-support.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/abstractness.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/equality-probability.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/independence-estimation.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/empirical-probability.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/interval.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/isurp.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/truth-values/empirical-truth.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/truth-values/estimated-truth.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd/distributions.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd/divergence.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd/distance.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/surp-i.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/surp-ii.metta"
+      --aux-path "$WORKSPACE_ROOT/src/surprisingness/surp.metta"
+    )
+  fi
+  if [[ -n "$RANK_BY" ]]; then
+    echo "(RANK_BY $RANK_BY)" >> "$TMP_CONFIG"
+  fi
+  EXTRA_AUX_PATHS+=(
+    --aux-path "$WORKSPACE_ROOT/src/evaluation/metrics.metta"
+    --aux-path "$WORKSPACE_ROOT/src/evaluation/ranking.metta"
+  )
+fi
+
 echo "================================================================================"
 echo "WARMR Relational Pattern Miner (MORK Engine)"
 echo "================================================================================"
@@ -205,6 +348,7 @@ RAW_OUTPUT="$("$MORK_BIN" run \
   --aux-path "$DATASET" \
   --aux-path "$KEYS" \
   --aux-path "$BIAS" \
+  "${EXTRA_AUX_PATHS[@]}" \
   "$TMP_CONFIG")"
 
 EXIT_CODE=$?
@@ -217,6 +361,107 @@ fi
 # Print Discovered Frequent Patterns
 echo "Discovered Frequent Patterns:"
 echo "$RAW_OUTPUT" | grep -E "^\(warmr_pattern" || echo "  (No frequent patterns discovered at threshold $MIN_SUPPORT)"
+
+if [[ "$EXTENDED_MODE" == "true" ]]; then
+  if [[ "$CONJ_EXPAND" == "TRUE" ]]; then
+    echo ""
+    echo "Connected Conjunction Patterns:"
+    echo "$RAW_OUTPUT" | grep -E "^\(conj_frequent_pattern" || echo "  (No connected conjunction patterns)"
+  fi
+  if [[ "$SURP_MODE" != "none" && -n "$SURP_MODE" ]]; then
+    echo ""
+    echo "Surprisingness Evaluations:"
+    echo "$RAW_OUTPUT" | grep -E "^\(unified_surp_result" || echo "  (No surprisingness evaluations emitted)"
+  fi
+  if [[ -n "$RANK_BY" ]]; then
+    echo ""
+    echo "Ranked Patterns ($RANK_BY):"
+    echo "$RAW_OUTPUT" | grep -E "^\(ranked_pattern" || echo "  (No ranked patterns)"
+  fi
+  echo ""
+  echo "Pipeline Metrics & Cache Stats:"
+  echo "$RAW_OUTPUT" | grep -E "^\((eval_metric|support_cache_hits|support_cache_misses|support_cache_stored)" || true
+
+  if [[ -n "$JSON_OUT" || -n "$CSV_OUT" ]]; then
+    TMP_RAW="$(mktemp /tmp/warmr_raw_XXXXXX.txt)"
+    printf '%s\n' "$RAW_OUTPUT" > "$TMP_RAW"
+    python3 - "$TMP_RAW" "$DATASET_ID" "$MIN_SUPPORT" "$MAX_LENGTH" "$SURP_MODE" "$JSON_OUT" "$CSV_OUT" << 'PYEOF'
+import sys, re, json, csv, os
+
+raw_path, dataset_id, min_sup, max_len, surp_mode, json_out, csv_out = sys.argv[1:8]
+with open(raw_path, "r") as rf:
+    lines = rf.read().splitlines()
+
+warmr_pats = [l for l in lines if l.startswith("(warmr_pattern ")]
+conj_pats = [l for l in lines if l.startswith("(conj_frequent_pattern ")]
+surp_res = [l for l in lines if l.startswith("(unified_surp_result ")]
+ranked = [l for l in lines if l.startswith("(ranked_pattern ")]
+metrics = {}
+for l in lines:
+    m = re.match(r"^\(eval_metric\s+(\S+)\s+(\S+)\)$", l)
+    if m:
+        metrics[m.group(1)] = int(m.group(2)) if m.group(2).isdigit() else m.group(2)
+
+records = []
+for l in surp_res:
+    def extract(field):
+        mm = re.search(r"\(" + field + r"\s+(.*?)\)\s*(?:\(|$)", l)
+        return mm.group(1) if mm else ""
+    records.append({
+        "dataset": dataset_id,
+        "min_support": int(min_sup) if min_sup.isdigit() else min_sup,
+        "max_length": int(max_len) if max_len.isdigit() else max_len,
+        "method": extract("method"),
+        "pattern": extract("pattern"),
+        "support": extract("support"),
+        "expected": extract("expected"),
+        "actual": extract("actual"),
+        "score": extract("score"),
+        "status": extract("status"),
+    })
+
+if json_out:
+    os.makedirs(os.path.dirname(os.path.abspath(json_out)), exist_ok=True)
+    payload = {
+        "dataset": dataset_id,
+        "min_support": min_sup,
+        "max_length": max_len,
+        "surp_mode": surp_mode,
+        "metrics": metrics,
+        "warmr_patterns": warmr_pats,
+        "conj_patterns": conj_pats,
+        "surprisingness_results": records,
+        "ranked_patterns": ranked,
+    }
+    with open(json_out, "w") as f:
+        json.dump(payload, f, indent=2)
+
+if csv_out:
+    os.makedirs(os.path.dirname(os.path.abspath(csv_out)), exist_ok=True)
+    fieldnames = ["dataset", "min_support", "max_length", "method", "pattern", "support", "expected", "actual", "score", "status"]
+    with open(csv_out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames)
+        w.writeheader()
+        if records:
+            w.writerows(records)
+        else:
+            for p in conj_pats or warmr_pats:
+                w.writerow({
+                    "dataset": dataset_id,
+                    "min_support": min_sup,
+                    "max_length": max_len,
+                    "method": "frequent_only",
+                    "pattern": p,
+                    "support": "",
+                    "expected": "",
+                    "actual": "",
+                    "score": "",
+                    "status": "ok",
+                })
+PYEOF
+    rm -f "$TMP_RAW"
+  fi
+fi
 
 # Print Summary Status
 echo "--------------------------------------------------------------------------------"
