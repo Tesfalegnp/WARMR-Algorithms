@@ -1,0 +1,10 @@
+;; Repeated variables & duplicate proofs fixture
+(rel a a)
+(rel b b)
+(rel c c)
+(rel a b)
+(rel b a)
+(rel a d)
+(rel a e)
+(rel d b)
+(rel e b)

@@ -40,6 +40,13 @@ Options:
   --min-support Non-negative integer threshold for frequent patterns (>= 0)
   --max-length  Maximum pattern length to explore (positive integer >= 1)
   --dataset-id  Optional identifier for the dataset (defaults to dataset basename)
+  --compat      Compatibility mode: 'none' (default native WARMR) or 'mm2'
+  --root-pattern Root seed pattern for mm2 compatibility mode (e.g. '(Inheritance $x $y)')
+  --support-mode Support cache mode for mm2: 'cached' (default) or 'uncached'
+  --surp-mode   Surprisingness mode for mm2: 'none' (default), 'isurp', 'isurp-old', 'jsd'
+  --db-size     Database size for scoring (defaults to fact count in dataset)
+  --norm        Normalization flag for ISurp: TRUE (default) or FALSE
+  --steps       MORK step limit for mm2 mode (default: 300000)
   -h, --help    Show this help message and exit
 
 Examples:
@@ -72,20 +79,19 @@ EOF
 done
 
 # Locate MORK binary
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MORK_BIN="${MORK_BIN:-/home/hope/.local/bin/mork}"
-if ! command -v "$MORK_BIN" &> /dev/null; then
+if [[ ! -x "$MORK_BIN" ]]; then
   if command -v mork &> /dev/null; then
     MORK_BIN="mork"
+  elif [[ -x "$WORKSPACE_ROOT/bin/mork" ]]; then
+    MORK_BIN="$WORKSPACE_ROOT/bin/mork"
   else
-    echo "ERROR: MORK binary not found at '$MORK_BIN' and not in PATH." >&2
-    echo "Please set MORK_BIN or install mork into /home/hope/.local/bin/mork or PATH." >&2
+    echo "ERROR: MORK binary not found at '$MORK_BIN', PATH, or '$WORKSPACE_ROOT/bin/mork'." >&2
     exit 127
   fi
 fi
-
-# Workspace root
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Parse CLI arguments
 DATASET=""
@@ -94,19 +100,13 @@ BIAS=""
 MIN_SUPPORT=""
 MAX_LENGTH=""
 DATASET_ID=""
-CONJ_EXPAND=""
-SUPPORT_MODE=""
-KEY_PRED="positive_example"
-SUPPORT_CACHE=""
-CACHE_RUN_ID=""
+COMPAT_MODE="none"
+ROOT_PATTERN=""
+SUPPORT_MODE="cached"
 SURP_MODE="none"
 DB_SIZE=""
-SURP_DENOM=""
-NORM_FLAG=""
-RANK_BY=""
-JSON_OUT=""
-CSV_OUT=""
-EXTENDED_MODE="false"
+NORM_FLAG="TRUE"
+STEPS="300000"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -134,71 +134,32 @@ while [[ $# -gt 0 ]]; do
       DATASET_ID="$2"
       shift 2
       ;;
-    --conj-expand)
-      CONJ_EXPAND="TRUE"
-      EXTENDED_MODE="true"
-      shift
+    --compat)
+      COMPAT_MODE="$2"
+      shift 2
+      ;;
+    --root-pattern)
+      ROOT_PATTERN="$2"
+      shift 2
       ;;
     --support-mode)
       SUPPORT_MODE="$2"
-      EXTENDED_MODE="true"
-      shift 2
-      ;;
-    --key-pred)
-      KEY_PRED="$2"
-      EXTENDED_MODE="true"
-      shift 2
-      ;;
-    --cache)
-      SUPPORT_CACHE="TRUE"
-      EXTENDED_MODE="true"
-      shift
-      ;;
-    --no-cache)
-      SUPPORT_CACHE="FALSE"
-      EXTENDED_MODE="true"
-      shift
-      ;;
-    --cache-run-id)
-      CACHE_RUN_ID="$2"
-      EXTENDED_MODE="true"
       shift 2
       ;;
     --surp-mode)
       SURP_MODE="$2"
-      if [[ "$SURP_MODE" != "none" ]]; then
-        EXTENDED_MODE="true"
-      fi
       shift 2
       ;;
     --db-size)
       DB_SIZE="$2"
-      EXTENDED_MODE="true"
-      shift 2
-      ;;
-    --denom)
-      SURP_DENOM="$2"
-      EXTENDED_MODE="true"
       shift 2
       ;;
     --norm)
-      NORM_FLAG="TRUE"
-      EXTENDED_MODE="true"
-      shift
-      ;;
-    --rank-by)
-      RANK_BY="$2"
-      EXTENDED_MODE="true"
+      NORM_FLAG="$2"
       shift 2
       ;;
-    --json)
-      JSON_OUT="$2"
-      EXTENDED_MODE="true"
-      shift 2
-      ;;
-    --csv)
-      CSV_OUT="$2"
-      EXTENDED_MODE="true"
+    --steps)
+      STEPS="$2"
       shift 2
       ;;
     *)
@@ -210,11 +171,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Validate required arguments
-if [[ -z "$DATASET" || -z "$KEYS" || -z "$BIAS" || -z "$MIN_SUPPORT" || -z "$MAX_LENGTH" ]]; then
-  echo "ERROR: Missing required arguments." >&2
-  echo "Required: --dataset <path> --keys <path> --bias <path> --min-support <int> --max-length <int>" >&2
-  echo "Run with -h or --help for detailed usage." >&2
-  exit 1
+if [[ "$COMPAT_MODE" == "mm2" ]]; then
+  if [[ -z "$DATASET" || -z "$ROOT_PATTERN" || -z "$MIN_SUPPORT" || -z "$MAX_LENGTH" ]]; then
+    echo "ERROR: Missing required arguments for --compat mm2." >&2
+    echo "Required: --compat mm2 --dataset <path> --root-pattern <expr> --min-support <int> --max-length <int>" >&2
+    exit 1
+  fi
+else
+  if [[ -z "$DATASET" || -z "$KEYS" || -z "$BIAS" || -z "$MIN_SUPPORT" || -z "$MAX_LENGTH" ]]; then
+    echo "ERROR: Missing required arguments." >&2
+    echo "Required: --dataset <path> --keys <path> --bias <path> --min-support <int> --max-length <int>" >&2
+    echo "Run with -h or --help for detailed usage." >&2
+    exit 1
+  fi
 fi
 
 # Validate numeric constraints
@@ -229,7 +198,11 @@ if ! [[ "$MAX_LENGTH" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 # Resolve and validate file paths
-for var_name in DATASET KEYS BIAS; do
+PATH_VARS=(DATASET)
+if [[ "$COMPAT_MODE" != "mm2" ]]; then
+  PATH_VARS+=(KEYS BIAS)
+fi
+for var_name in "${PATH_VARS[@]}"; do
   file_val="${!var_name}"
   if [[ ! -f "$file_val" ]]; then
     # Try relative to WORKSPACE_ROOT
@@ -253,6 +226,84 @@ fi
 TMP_CONFIG="$(mktemp /tmp/warmr_run_XXXXXX.metta)"
 trap 'rm -f "$TMP_CONFIG"' EXIT
 
+if [[ "$COMPAT_MODE" == "mm2" ]]; then
+  if [[ -z "$DB_SIZE" ]]; then
+    DB_SIZE="$(grep -cE '^[[:space:]]*\(' "$DATASET" || true)"
+    [[ -z "$DB_SIZE" || "$DB_SIZE" -eq 0 ]] && DB_SIZE=1
+  fi
+  cat << EOF > "$TMP_CONFIG"
+;; Runtime MM2 Compatibility Configuration
+(INPUT COMPAT_MODE mm2)
+(INPUT ROOT_PATTERN $ROOT_PATTERN)
+(INPUT DB db)
+(INPUT DB-SIZE $DB_SIZE)
+(INPUT NORMALIZATION $NORM_FLAG)
+(INPUT MIN-SUPPORT $MIN_SUPPORT)
+(INPUT MAX-SIZE $MAX_LENGTH)
+(INPUT SUPPORT-MODE $SUPPORT_MODE)
+(INPUT SURP-MODE $SURP_MODE)
+EOF
+
+  AUX_COMPAT=(
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/utils.metta"
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/candidate-abstraction.metta"
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-expansion.metta"
+    --aux-path "$WORKSPACE_ROOT/src/surprisingness/dispatch.metta"
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-pipeline.metta"
+    --aux-path "$DATASET"
+  )
+  case "$SURP_MODE" in
+    none) ;;
+    isurp)
+      AUX_COMPAT+=(--aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp.metta")
+      ;;
+    isurp-old)
+      AUX_COMPAT+=(--aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp-old.metta")
+      ;;
+    jsd)
+      AUX_COMPAT+=(
+        --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp.metta"
+        --aux-path "$WORKSPACE_ROOT/src/surprisingness/truth-values.metta"
+        --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd.metta"
+      )
+      ;;
+    *)
+      echo "ERROR: Unknown --surp-mode '$SURP_MODE' (expected: none, isurp, isurp-old, jsd)." >&2
+      exit 1
+      ;;
+  esac
+
+  echo "================================================================================"
+  echo "WARMR MM2 Compatibility Mode (MORK Engine)"
+  echo "================================================================================"
+  echo "Dataset:      $DATASET"
+  echo "Root Pattern: $ROOT_PATTERN"
+  echo "Min Support:  $MIN_SUPPORT"
+  echo "Max Size:     $MAX_LENGTH"
+  echo "Support Mode: $SUPPORT_MODE"
+  echo "Surp Mode:    $SURP_MODE"
+  echo "DB Size:      $DB_SIZE"
+  echo "Norm:         $NORM_FLAG"
+  echo "MORK Binary:  $MORK_BIN"
+  echo "--------------------------------------------------------------------------------"
+
+  RAW_OUTPUT="$("$MORK_BIN" run "$TMP_CONFIG" "${AUX_COMPAT[@]}" --steps "$STEPS" --instrumentation 0)"
+  EXIT_CODE=$?
+  if [[ $EXIT_CODE -ne 0 ]]; then
+    echo "ERROR: MORK execution failed with exit code $EXIT_CODE" >&2
+    echo "$RAW_OUTPUT" >&2
+    exit $EXIT_CODE
+  fi
+
+  if [[ "$SURP_MODE" == "none" ]]; then
+    echo "$RAW_OUTPUT" | grep -E "^\(frequent-pattern " || echo "  (No frequent patterns discovered)"
+  else
+    echo "$RAW_OUTPUT" | grep -E "^\(frequent-with-surprisingness " || echo "  (No scored patterns discovered)"
+  fi
+  echo "================================================================================"
+  exit 0
+fi
+
 cat << EOF > "$TMP_CONFIG"
 ;; Runtime Execution Configuration
 (INPUT MIN_SUPPORT $MIN_SUPPORT)
@@ -260,69 +311,6 @@ cat << EOF > "$TMP_CONFIG"
 (INPUT DATASET_ID $DATASET_ID)
 (configured_limits (min_support $MIN_SUPPORT) (max_length $MAX_LENGTH))
 EOF
-
-EXTRA_AUX_PATHS=()
-if [[ "$EXTENDED_MODE" == "true" ]]; then
-  if [[ -n "$SUPPORT_CACHE" ]]; then
-    echo "(SUPPORT_CACHE $SUPPORT_CACHE)" >> "$TMP_CONFIG"
-  fi
-  if [[ -n "$CACHE_RUN_ID" ]]; then
-    echo "(CACHE_RUN_ID $CACHE_RUN_ID)" >> "$TMP_CONFIG"
-  fi
-  if [[ "$CONJ_EXPAND" == "TRUE" ]]; then
-    EFF_SUPP_MODE="${SUPPORT_MODE:-key_projected}"
-    echo "(CONJ_USE_BIAS TRUE)" >> "$TMP_CONFIG"
-    echo "(CONJ_SUPPORT_MODE $EFF_SUPP_MODE)" >> "$TMP_CONFIG"
-    echo "(CONJ_KEY_PRED $KEY_PRED)" >> "$TMP_CONFIG"
-    EXTRA_AUX_PATHS+=(
-      --aux-path "$WORKSPACE_ROOT/src/conjunction/connectedness.metta"
-      --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-support.metta"
-      --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-expansion.metta"
-    )
-  fi
-  if [[ "$SURP_MODE" != "none" && -n "$SURP_MODE" ]]; then
-    if [[ -z "$DB_SIZE" ]]; then
-      DB_SIZE="$(grep -cE '^[[:space:]]*\(' "$DATASET" || true)"
-    fi
-    EFF_DENOM="${SURP_DENOM:-$DB_SIZE}"
-    echo "(INPUT DB-SIZE $DB_SIZE)" >> "$TMP_CONFIG"
-    echo "(SURP_DENOM $EFF_DENOM)" >> "$TMP_CONFIG"
-    echo "(SURP_METHOD $SURP_MODE)" >> "$TMP_CONFIG"
-    if [[ "$NORM_FLAG" == "TRUE" ]]; then
-      echo "(INPUT NORMALIZATION TRUE)" >> "$TMP_CONFIG"
-    fi
-    if [[ "$CONJ_EXPAND" == "TRUE" ]]; then
-      echo "(CONJ_SURP_AUTO TRUE)" >> "$TMP_CONFIG"
-    else
-      echo "(WARMR_SURP_BRIDGE TRUE)" >> "$TMP_CONFIG"
-    fi
-    EXTRA_AUX_PATHS+=(
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/partitions.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/block-support.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/abstractness.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/equality-probability.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/independence-estimation.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/empirical-probability.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/interval.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp/isurp.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/truth-values/empirical-truth.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/truth-values/estimated-truth.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd/distributions.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd/divergence.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd/distance.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/surp-i.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/surp-ii.metta"
-      --aux-path "$WORKSPACE_ROOT/src/surprisingness/surp.metta"
-    )
-  fi
-  if [[ -n "$RANK_BY" ]]; then
-    echo "(RANK_BY $RANK_BY)" >> "$TMP_CONFIG"
-  fi
-  EXTRA_AUX_PATHS+=(
-    --aux-path "$WORKSPACE_ROOT/src/evaluation/metrics.metta"
-    --aux-path "$WORKSPACE_ROOT/src/evaluation/ranking.metta"
-  )
-fi
 
 echo "================================================================================"
 echo "WARMR Relational Pattern Miner (MORK Engine)"
@@ -348,7 +336,6 @@ RAW_OUTPUT="$("$MORK_BIN" run \
   --aux-path "$DATASET" \
   --aux-path "$KEYS" \
   --aux-path "$BIAS" \
-  "${EXTRA_AUX_PATHS[@]}" \
   "$TMP_CONFIG")"
 
 EXIT_CODE=$?
@@ -361,107 +348,6 @@ fi
 # Print Discovered Frequent Patterns
 echo "Discovered Frequent Patterns:"
 echo "$RAW_OUTPUT" | grep -E "^\(warmr_pattern" || echo "  (No frequent patterns discovered at threshold $MIN_SUPPORT)"
-
-if [[ "$EXTENDED_MODE" == "true" ]]; then
-  if [[ "$CONJ_EXPAND" == "TRUE" ]]; then
-    echo ""
-    echo "Connected Conjunction Patterns:"
-    echo "$RAW_OUTPUT" | grep -E "^\(conj_frequent_pattern" || echo "  (No connected conjunction patterns)"
-  fi
-  if [[ "$SURP_MODE" != "none" && -n "$SURP_MODE" ]]; then
-    echo ""
-    echo "Surprisingness Evaluations:"
-    echo "$RAW_OUTPUT" | grep -E "^\(unified_surp_result" || echo "  (No surprisingness evaluations emitted)"
-  fi
-  if [[ -n "$RANK_BY" ]]; then
-    echo ""
-    echo "Ranked Patterns ($RANK_BY):"
-    echo "$RAW_OUTPUT" | grep -E "^\(ranked_pattern" || echo "  (No ranked patterns)"
-  fi
-  echo ""
-  echo "Pipeline Metrics & Cache Stats:"
-  echo "$RAW_OUTPUT" | grep -E "^\((eval_metric|support_cache_hits|support_cache_misses|support_cache_stored)" || true
-
-  if [[ -n "$JSON_OUT" || -n "$CSV_OUT" ]]; then
-    TMP_RAW="$(mktemp /tmp/warmr_raw_XXXXXX.txt)"
-    printf '%s\n' "$RAW_OUTPUT" > "$TMP_RAW"
-    python3 - "$TMP_RAW" "$DATASET_ID" "$MIN_SUPPORT" "$MAX_LENGTH" "$SURP_MODE" "$JSON_OUT" "$CSV_OUT" << 'PYEOF'
-import sys, re, json, csv, os
-
-raw_path, dataset_id, min_sup, max_len, surp_mode, json_out, csv_out = sys.argv[1:8]
-with open(raw_path, "r") as rf:
-    lines = rf.read().splitlines()
-
-warmr_pats = [l for l in lines if l.startswith("(warmr_pattern ")]
-conj_pats = [l for l in lines if l.startswith("(conj_frequent_pattern ")]
-surp_res = [l for l in lines if l.startswith("(unified_surp_result ")]
-ranked = [l for l in lines if l.startswith("(ranked_pattern ")]
-metrics = {}
-for l in lines:
-    m = re.match(r"^\(eval_metric\s+(\S+)\s+(\S+)\)$", l)
-    if m:
-        metrics[m.group(1)] = int(m.group(2)) if m.group(2).isdigit() else m.group(2)
-
-records = []
-for l in surp_res:
-    def extract(field):
-        mm = re.search(r"\(" + field + r"\s+(.*?)\)\s*(?:\(|$)", l)
-        return mm.group(1) if mm else ""
-    records.append({
-        "dataset": dataset_id,
-        "min_support": int(min_sup) if min_sup.isdigit() else min_sup,
-        "max_length": int(max_len) if max_len.isdigit() else max_len,
-        "method": extract("method"),
-        "pattern": extract("pattern"),
-        "support": extract("support"),
-        "expected": extract("expected"),
-        "actual": extract("actual"),
-        "score": extract("score"),
-        "status": extract("status"),
-    })
-
-if json_out:
-    os.makedirs(os.path.dirname(os.path.abspath(json_out)), exist_ok=True)
-    payload = {
-        "dataset": dataset_id,
-        "min_support": min_sup,
-        "max_length": max_len,
-        "surp_mode": surp_mode,
-        "metrics": metrics,
-        "warmr_patterns": warmr_pats,
-        "conj_patterns": conj_pats,
-        "surprisingness_results": records,
-        "ranked_patterns": ranked,
-    }
-    with open(json_out, "w") as f:
-        json.dump(payload, f, indent=2)
-
-if csv_out:
-    os.makedirs(os.path.dirname(os.path.abspath(csv_out)), exist_ok=True)
-    fieldnames = ["dataset", "min_support", "max_length", "method", "pattern", "support", "expected", "actual", "score", "status"]
-    with open(csv_out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        w.writeheader()
-        if records:
-            w.writerows(records)
-        else:
-            for p in conj_pats or warmr_pats:
-                w.writerow({
-                    "dataset": dataset_id,
-                    "min_support": min_sup,
-                    "max_length": max_len,
-                    "method": "frequent_only",
-                    "pattern": p,
-                    "support": "",
-                    "expected": "",
-                    "actual": "",
-                    "score": "",
-                    "status": "ok",
-                })
-PYEOF
-    rm -f "$TMP_RAW"
-  fi
-fi
 
 # Print Summary Status
 echo "--------------------------------------------------------------------------------"

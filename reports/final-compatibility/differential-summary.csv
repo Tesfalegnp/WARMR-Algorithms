@@ -1,0 +1,17 @@
+case,dataset,dataset_sha256,root_pattern,min_support,max_size,support_mode,surp_mode,db_size,normalization,oracle_total,warmr_total,shared,missing_count,extra_count,support_mismatch_count,score_mismatch_count,max_abs_diff,pass
+diff_01_ugly_soda_none,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,3,cached,none,60,True,22,22,22,0,0,0,0,0.0,True
+diff_02_ugly_soda_isurp,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,3,cached,isurp,60,True,22,22,22,0,0,0,0,0.0,True
+diff_03_ugly_soda_isurp_old,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,3,cached,isurp-old,60,True,22,22,22,0,0,0,0,0.0,True
+diff_04_ugly_soda_jsd,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,3,cached,jsd,60,True,22,22,22,0,0,0,0,3.3306690738754696e-16,True
+diff_05_ugly_soda_uncached,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,3,uncached,isurp,60,True,22,22,22,0,0,0,0,0.0,True
+diff_06_ugly_soda_raw_norm_false,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,3,cached,isurp,60,False,22,22,22,0,0,0,0,0.0,True
+diff_07_ugly_soda_size1,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,1,cached,none,60,True,6,6,6,0,0,0,0,0.0,True
+diff_08_ugly_soda_size2,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),5,2,cached,none,60,True,16,16,16,0,0,0,0,0.0,True
+diff_09_task_family,benchmarks/final-compatibility/01-task-family.metta,08a0cd7dfdc0ba2e74260bbe2312de0de2132189a0be7a4ff8dd0388d69d102f,(parent $x $y),2,2,cached,none,5,True,5,5,5,0,0,0,0,0.0,True
+diff_10_deep_chain,benchmarks/deep-chain.metta,7834b194bd248a01d99e41304e54df08b2894b14d816cb5807ee3bd23868d30b,(step $x $y),1,3,cached,none,10,True,161,161,161,0,0,0,0,0.0,True
+diff_11_repeated_vars,benchmarks/final-compatibility/02-repeated-vars-and-proofs.metta,40a76c2192c92aee163dca138c5fa3cacbb52fb4614f0be611aad68f234c5eef,(rel $x $y),2,2,cached,none,9,True,27,27,27,0,0,0,0,0.0,True
+diff_12_nested_eval,benchmarks/final-compatibility/03-nested-eval.metta,e8d1d36a1ded2d9d1a39da3785073e018762a5fec6f516b535086d59a5a86eb5,(Eval $x $y),2,1,cached,none,4,True,6,6,6,0,0,0,0,0.0,True
+diff_13_empty_dataset,benchmarks/final-compatibility/04-empty.metta,b13754679d771e7886878bc7bc19daa2aa47f7412eb75c15f316dac4bd93b858,(Inheritance $x $y),1,2,cached,none,1,True,0,0,0,0,0,0,0,0.0,True
+diff_14_empty_result_high_sup,benchmarks/ugly-sodaDrinker.metta,3b8b32224004667108e4560001c78861faf833ddb498f7b6a62f92aaecc223b8,(Inheritance $x $y),999,2,cached,none,60,True,0,0,0,0,0,0,0,0.0,True
+diff_15_unary_arity,benchmarks/final-compatibility/05-unary-and-4ary.metta,13005c735d1c8e85239c5448f684e45c59982790a2f82e25dd373ff0955cf6b7,(Active $x),2,2,cached,none,6,True,0,0,0,0,0,0,0,0.0,True
+diff_16_4ary_arity,benchmarks/final-compatibility/05-unary-and-4ary.metta,13005c735d1c8e85239c5448f684e45c59982790a2f82e25dd373ff0955cf6b7,(Event $a $b $c $d),2,1,cached,none,6,True,8,8,8,0,0,0,0,0.0,True

@@ -47,10 +47,15 @@
   (O (pure (sorted_query $qid $sorted) $sorted (sort-atom (' $body)))
      (- (canonicalize_query $qid $body))))
 
-;; Step 1.5: Duplicate literal elimination (arbitrary length via unique-atom)
-(exec (warmr 182 canon_query_dedup)
+;; Step 1.5: Duplicate literal elimination
+(exec (warmr 182 canon_query_dedup_pair)
+  (, (sorted_query $qid ($lit $lit)))
+  (O (+ (deduped_query $qid ($lit)))
+     (- (sorted_query $qid ($lit $lit)))))
+
+(exec (warmr 183 canon_query_pass_sorted)
   (, (sorted_query $qid $sorted))
-  (O (pure (deduped_query $qid $uniq) $uniq (unique-atom (' $sorted)))
+  (O (+ (deduped_query $qid $sorted))
      (- (sorted_query $qid $sorted))))
 
 ;; Step 2: Convert to vars
@@ -83,26 +88,28 @@
   (O (pure (sorted_candidate $id $len $sorted $types $parent) $sorted (sort-atom (' $body)))
      (- (raw_candidate $id $len $body $types $parent))))
 
-;; Step 1.5: Duplicate literal elimination (arbitrary length via unique-atom)
-(exec (warmr 231 dedup_candidate_unique)
+;; Step 1.5: Duplicate literal elimination
+(exec (warmr 231 dedup_candidate_pair)
+  (, (sorted_candidate $id 2 ($lit $lit) $types $parent))
+  (O (+ (deduped_candidate $id 1 ($lit) $types $parent))
+     (- (sorted_candidate $id 2 ($lit $lit) $types $parent))))
+
+(exec (warmr 231 pass_candidate_sorted)
   (, (sorted_candidate $id $len $sorted $types $parent))
-  (O (pure (deduped_candidate $id $uniq $types $parent) $uniq (unique-atom (' $sorted)))
+  (O (+ (deduped_candidate $id $len $sorted $types $parent))
      (- (sorted_candidate $id $len $sorted $types $parent))))
 
-;; Step 2: Convert indexed variables (var i) to MORK variable tags and compute deduped length
+;; Step 2: Convert indexed variables (var i) to MORK variable tags
 (exec (warmr 232 candidate_to_vars)
-  (, (deduped_candidate $id $uniq $types $parent))
-  (O (pure (deduped_candidate_len $id $new_len) $new_len (size-atom (' $uniq)))
-     (pure (vars_candidate $id $as_vars $types $parent) $as_vars (indices_to_vars (' $uniq)))
-     (- (deduped_candidate $id $uniq $types $parent))))
+  (, (deduped_candidate $id $len $sorted $types $parent))
+  (O (pure (vars_candidate $id $len $as_vars $types $parent) $as_vars (indices_to_vars (' $sorted)))
+     (- (deduped_candidate $id $len $sorted $types $parent))))
 
 ;; Step 3: Re-index variables sequentially by first occurrence (alpha-normalization)
 (exec (warmr 233 candidate_to_indices)
-  (, (vars_candidate $id $as_vars $types $parent)
-     (deduped_candidate_len $id $new_len))
-  (O (pure (canonical_candidate $id $new_len $canon $types $parent) $canon (vars_to_indices (' $as_vars)))
-     (- (vars_candidate $id $as_vars $types $parent))
-     (- (deduped_candidate_len $id $new_len))))
+  (, (vars_candidate $id $len $as_vars $types $parent))
+  (O (pure (canonical_candidate $id $len $canon $types $parent) $canon (vars_to_indices (' $as_vars)))
+     (- (vars_candidate $id $len $as_vars $types $parent))))
 
 ;; Step 4: Populate candidate pool with unique canonical forms
 (exec (warmr 234 pool_canonical_candidate)
