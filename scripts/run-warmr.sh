@@ -40,6 +40,13 @@ Options:
   --min-support Non-negative integer threshold for frequent patterns (>= 0)
   --max-length  Maximum pattern length to explore (positive integer >= 1)
   --dataset-id  Optional identifier for the dataset (defaults to dataset basename)
+  --compat      Compatibility mode: 'none' (default native WARMR) or 'mm2'
+  --root-pattern Root seed pattern for mm2 compatibility mode (e.g. '(Inheritance $x $y)')
+  --support-mode Support cache mode for mm2: 'cached' (default) or 'uncached'
+  --surp-mode   Surprisingness mode for mm2: 'none' (default), 'isurp', 'isurp-old', 'jsd'
+  --db-size     Database size for scoring (defaults to fact count in dataset)
+  --norm        Normalization flag for ISurp: TRUE (default) or FALSE
+  --steps       MORK step limit for mm2 mode (default: 300000)
   -h, --help    Show this help message and exit
 
 Examples:
@@ -72,20 +79,19 @@ EOF
 done
 
 # Locate MORK binary
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MORK_BIN="${MORK_BIN:-/home/hope/.local/bin/mork}"
-if ! command -v "$MORK_BIN" &> /dev/null; then
+if [[ ! -x "$MORK_BIN" ]]; then
   if command -v mork &> /dev/null; then
     MORK_BIN="mork"
+  elif [[ -x "$WORKSPACE_ROOT/bin/mork" ]]; then
+    MORK_BIN="$WORKSPACE_ROOT/bin/mork"
   else
-    echo "ERROR: MORK binary not found at '$MORK_BIN' and not in PATH." >&2
-    echo "Please set MORK_BIN or install mork into /home/hope/.local/bin/mork or PATH." >&2
+    echo "ERROR: MORK binary not found at '$MORK_BIN', PATH, or '$WORKSPACE_ROOT/bin/mork'." >&2
     exit 127
   fi
 fi
-
-# Workspace root
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Parse CLI arguments
 DATASET=""
@@ -94,6 +100,13 @@ BIAS=""
 MIN_SUPPORT=""
 MAX_LENGTH=""
 DATASET_ID=""
+COMPAT_MODE="none"
+ROOT_PATTERN=""
+SUPPORT_MODE="cached"
+SURP_MODE="none"
+DB_SIZE=""
+NORM_FLAG="TRUE"
+STEPS="300000"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -121,6 +134,34 @@ while [[ $# -gt 0 ]]; do
       DATASET_ID="$2"
       shift 2
       ;;
+    --compat)
+      COMPAT_MODE="$2"
+      shift 2
+      ;;
+    --root-pattern)
+      ROOT_PATTERN="$2"
+      shift 2
+      ;;
+    --support-mode)
+      SUPPORT_MODE="$2"
+      shift 2
+      ;;
+    --surp-mode)
+      SURP_MODE="$2"
+      shift 2
+      ;;
+    --db-size)
+      DB_SIZE="$2"
+      shift 2
+      ;;
+    --norm)
+      NORM_FLAG="$2"
+      shift 2
+      ;;
+    --steps)
+      STEPS="$2"
+      shift 2
+      ;;
     *)
       echo "ERROR: Unknown option '$1'" >&2
       echo "Run with -h or --help for usage instructions." >&2
@@ -130,11 +171,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Validate required arguments
-if [[ -z "$DATASET" || -z "$KEYS" || -z "$BIAS" || -z "$MIN_SUPPORT" || -z "$MAX_LENGTH" ]]; then
-  echo "ERROR: Missing required arguments." >&2
-  echo "Required: --dataset <path> --keys <path> --bias <path> --min-support <int> --max-length <int>" >&2
-  echo "Run with -h or --help for detailed usage." >&2
-  exit 1
+if [[ "$COMPAT_MODE" == "mm2" ]]; then
+  if [[ -z "$DATASET" || -z "$ROOT_PATTERN" || -z "$MIN_SUPPORT" || -z "$MAX_LENGTH" ]]; then
+    echo "ERROR: Missing required arguments for --compat mm2." >&2
+    echo "Required: --compat mm2 --dataset <path> --root-pattern <expr> --min-support <int> --max-length <int>" >&2
+    exit 1
+  fi
+else
+  if [[ -z "$DATASET" || -z "$KEYS" || -z "$BIAS" || -z "$MIN_SUPPORT" || -z "$MAX_LENGTH" ]]; then
+    echo "ERROR: Missing required arguments." >&2
+    echo "Required: --dataset <path> --keys <path> --bias <path> --min-support <int> --max-length <int>" >&2
+    echo "Run with -h or --help for detailed usage." >&2
+    exit 1
+  fi
 fi
 
 # Validate numeric constraints
@@ -149,7 +198,11 @@ if ! [[ "$MAX_LENGTH" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 # Resolve and validate file paths
-for var_name in DATASET KEYS BIAS; do
+PATH_VARS=(DATASET)
+if [[ "$COMPAT_MODE" != "mm2" ]]; then
+  PATH_VARS+=(KEYS BIAS)
+fi
+for var_name in "${PATH_VARS[@]}"; do
   file_val="${!var_name}"
   if [[ ! -f "$file_val" ]]; then
     # Try relative to WORKSPACE_ROOT
@@ -172,6 +225,84 @@ fi
 # Create a temporary run configuration file in /tmp
 TMP_CONFIG="$(mktemp /tmp/warmr_run_XXXXXX.metta)"
 trap 'rm -f "$TMP_CONFIG"' EXIT
+
+if [[ "$COMPAT_MODE" == "mm2" ]]; then
+  if [[ -z "$DB_SIZE" ]]; then
+    DB_SIZE="$(grep -cE '^[[:space:]]*\(' "$DATASET" || true)"
+    [[ -z "$DB_SIZE" || "$DB_SIZE" -eq 0 ]] && DB_SIZE=1
+  fi
+  cat << EOF > "$TMP_CONFIG"
+;; Runtime MM2 Compatibility Configuration
+(INPUT COMPAT_MODE mm2)
+(INPUT ROOT_PATTERN $ROOT_PATTERN)
+(INPUT DB db)
+(INPUT DB-SIZE $DB_SIZE)
+(INPUT NORMALIZATION $NORM_FLAG)
+(INPUT MIN-SUPPORT $MIN_SUPPORT)
+(INPUT MAX-SIZE $MAX_LENGTH)
+(INPUT SUPPORT-MODE $SUPPORT_MODE)
+(INPUT SURP-MODE $SURP_MODE)
+EOF
+
+  AUX_COMPAT=(
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/utils.metta"
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/candidate-abstraction.metta"
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-expansion.metta"
+    --aux-path "$WORKSPACE_ROOT/src/surprisingness/dispatch.metta"
+    --aux-path "$WORKSPACE_ROOT/src/conjunction/conjunction-pipeline.metta"
+    --aux-path "$DATASET"
+  )
+  case "$SURP_MODE" in
+    none) ;;
+    isurp)
+      AUX_COMPAT+=(--aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp.metta")
+      ;;
+    isurp-old)
+      AUX_COMPAT+=(--aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp-old.metta")
+      ;;
+    jsd)
+      AUX_COMPAT+=(
+        --aux-path "$WORKSPACE_ROOT/src/surprisingness/isurp.metta"
+        --aux-path "$WORKSPACE_ROOT/src/surprisingness/truth-values.metta"
+        --aux-path "$WORKSPACE_ROOT/src/surprisingness/jsd.metta"
+      )
+      ;;
+    *)
+      echo "ERROR: Unknown --surp-mode '$SURP_MODE' (expected: none, isurp, isurp-old, jsd)." >&2
+      exit 1
+      ;;
+  esac
+
+  echo "================================================================================"
+  echo "WARMR MM2 Compatibility Mode (MORK Engine)"
+  echo "================================================================================"
+  echo "Dataset:      $DATASET"
+  echo "Root Pattern: $ROOT_PATTERN"
+  echo "Min Support:  $MIN_SUPPORT"
+  echo "Max Size:     $MAX_LENGTH"
+  echo "Support Mode: $SUPPORT_MODE"
+  echo "Surp Mode:    $SURP_MODE"
+  echo "DB Size:      $DB_SIZE"
+  echo "Norm:         $NORM_FLAG"
+  echo "MORK Binary:  $MORK_BIN"
+  echo "--------------------------------------------------------------------------------"
+
+  RAW_OUTPUT="$("$MORK_BIN" run "$TMP_CONFIG" "${AUX_COMPAT[@]}" --steps "$STEPS" --instrumentation 0)"
+  EXIT_CODE=$?
+  if [[ $EXIT_CODE -ne 0 ]]; then
+    echo "ERROR: MORK execution failed with exit code $EXIT_CODE" >&2
+    echo "$RAW_OUTPUT" >&2
+    exit $EXIT_CODE
+  fi
+
+  if [[ "$SURP_MODE" == "none" ]]; then
+    echo "$RAW_OUTPUT" | grep -E "^\(frequent-pattern " || echo "  (No frequent patterns discovered)"
+  else
+    echo "$RAW_OUTPUT" | grep -E "^\(frequent-with-surprisingness " || echo "  (No scored patterns discovered)"
+  fi
+  echo "================================================================================"
+  exit 0
+fi
 
 cat << EOF > "$TMP_CONFIG"
 ;; Runtime Execution Configuration

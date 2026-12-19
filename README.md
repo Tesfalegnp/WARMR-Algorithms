@@ -1,6 +1,6 @@
 # WARMR: Independent Relational Pattern Miner in MeTTa/MM2 on MORK
 
-[![MORK Test Suite](https://img.shields.io/badge/tests-23%20suites%20%7C%20369%20passed-brightgreen)](#11-testing-and-verification)
+[![MORK Test Suite](https://img.shields.io/badge/tests-24%20suites%20%7C%20373%20passed-brightgreen)](#11-testing-and-verification)
 [![Language](https://img.shields.io/badge/language-MeTTa%20%2F%20MM2-blue)](#8-architecture-and-project-structure)
 [![Engine](https://img.shields.io/badge/engine-MORK%20(Rust)-orange)](#9-installation-and-execution)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -258,6 +258,26 @@ Configured at runtime via CLI arguments:
 - `--min-support <int>`: Minimum absolute key support threshold ($\ge 0$).
 - `--max-length <int>` or `--max-depth <int>`: Maximum query length to explore ($\ge 1$).
 
+### 10.1. Pattern Miner MM2 Compatibility Mode (`--compat mm2`)
+
+WARMR supports an opt-in **Pattern Miner MM2 compatibility mode** (`--compat mm2`, or `(INPUT COMPAT_MODE mm2)`) without altering native WARMR's default key-projected behavior:
+
+- **Complete-match support**: Counts all homomorphic valuations (`--support-mode cached | uncached`).
+- **Candidate generation & conjunction expansion**: Valuation, shallow abstraction, pruned prefix specialization, iterative nested-expression mining, and connected conjunction expansion (`src/conjunction/candidate-abstraction.metta`, `src/conjunction/conjunction-expansion.metta`).
+- **Scoring (`--surp-mode`)**:
+  - `none`: Frequency-only (`(frequent-pattern $pattern $support)`).
+  - `isurp`: Modular ISurp (`DB-SIZE^k`, `pro-prob-wout-joint`, `eq-prob`, `ji-prob-est`, `--norm TRUE|FALSE`).
+  - `isurp-old`: Legacy ISurp (`C(DB-SIZE, k)`).
+  - `jsd`: Beta-CDF Jensen-Shannon distance (`EMPTV` vs `STV`, 10 bins, `eps=1e-32`, plus `jsd-divergence-of`).
+
+Example:
+```bash
+./scripts/run-warmr.sh --compat mm2 \
+  --dataset benchmarks/ugly-sodaDrinker.metta \
+  --root-pattern '(Inheritance $x $y)' \
+  --min-support 5 --max-length 3 --surp-mode isurp --db-size 60
+```
+
 ---
 
 ## 11. Testing and Verification
@@ -272,7 +292,12 @@ Execute the automated production CLI end-to-end regression across all 6 benchmar
 MORK_BIN=bin/mork ./scripts/test-cli-e2e.sh
 ```
 
-**Status:** **23 / 23 test suites passed** with **369 / 369 passing assertions (100%)** in ~1.5 s.
+Execute the differential verification suite against the Pattern Miner MM2 reference oracle:
+```bash
+python3 tests/differential/run_differential.py
+```
+
+**Status:** **24 / 24 MORK test suites passed (373 / 373 assertions)**, **6 / 6 CLI E2E benchmarks passed**, and **16 / 16 differential compatibility cases passed** (`reports/final-compatibility/differential-summary.csv`). See [reports/compatibility-report.md](reports/compatibility-report.md) and [docs/comparisio_idea.md](docs/comparisio_idea.md) for the full compatibility report and 10-dimension comparison matrix.
 
 | Test Suite | Assertions | Status |
 |---|:---:|:---:|
